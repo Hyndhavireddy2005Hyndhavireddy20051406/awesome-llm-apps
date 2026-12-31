@@ -56,6 +56,16 @@ def test_requirements_bound_order_keeps_newer_release(tmp_path, bounds):
     ]
 
 
+@pytest.mark.parametrize("bounds", [">=2,<3", ">=2.0.0,<3", ">=1.10,>=2", "==2.*"])
+def test_python_major_bounds_do_not_announce_the_current_release(tmp_path, bounds):
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text(f"pydantic{bounds}\n", encoding="utf-8")
+
+    brief = run_release_radar(manifest_path=manifest, live=False)
+
+    assert brief["releases"] == []
+
+
 @pytest.mark.parametrize(
     ("specifier", "expected"),
     [
@@ -64,6 +74,10 @@ def test_requirements_bound_order_keeps_newer_release(tmp_path, bounds):
         ("!=2.32.0,~=2.31.0", "2.31.0"),
         ("(>=2.9.0,>2.31.0)", "2.31.0"),
         (">=2.31,>=2.31.0", "2.31.0"),
+        ("==2", "2.0.0"),
+        (">2, <3", "2.0.0"),
+        ("==2.*,>=2.31.1", "2.31.1"),
+        ("<3,!=2", None),
         ("<3.0", None),
         ("!=2.31.0", None),
     ],
@@ -292,10 +306,30 @@ def test_npm_protocol_only_version_specs_keep_the_dependency_key_repo(tmp_path):
     ]
 
 
-def test_explicit_repository_overrides_ecosystem_defaults(tmp_path):
+@pytest.mark.parametrize("specifier", [
+    "github:example/sdk#v1.2.3",
+    "example/sdk#v1.2.3",
+    "example/sdk.git#semver:^1.2.3",
+])
+def test_explicit_repository_overrides_ecosystem_defaults(tmp_path, specifier):
     manifest = tmp_path / "package.json"
-    manifest.write_text(json.dumps({"dependencies": {"openai": "github:example/sdk#v1.2.3"}}))
-    assert parse_manifest(manifest)[0].github_repo == "example/sdk"
+    manifest.write_text(json.dumps({"dependencies": {"openai": specifier}}))
+    dependency = parse_manifest(manifest)[0]
+    assert dependency.github_repo == "example/sdk"
+    assert dependency.current_version == "1.2.3"
+
+
+def test_npm_shorthand_does_not_map_local_paths_to_github(tmp_path):
+    manifest = tmp_path / "package.json"
+    manifest.write_text(json.dumps({"dependencies": {
+        "local": "./sdk",
+        "sibling": "../sdk",
+        "nested": "src/libs/sdk",
+        "custom": "example/sdk",
+    }}))
+    assert [dep.github_repo for dep in parse_manifest(manifest)] == [
+        None, None, None, "example/sdk",
+    ]
 
 
 def test_dotted_npm_names_match_package_tags_and_keep_registry_lookup(tmp_path, monkeypatch):
